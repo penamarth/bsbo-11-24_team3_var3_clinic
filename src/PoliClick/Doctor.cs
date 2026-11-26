@@ -17,5 +17,6 @@ public sealed class Doctor
         FullName = fullName.Trim();
         Specialty = specialty.Trim();
         SlotMinutes = slotMinutes;
+        DebugLog.Write(nameof(Doctor), $"Создан врач {Id} с длительностью слота {SlotMinutes} мин.");
     }
 }

@@ -41,6 +41,7 @@ public sealed class Appointment
         Doctor = slot.Doctor;
         CabinetNumber = slot.CabinetNumber;
         this.now = now;
+        DebugLog.Write(nameof(Appointment), $"Создана запись {Number} со статусом {Status}.");
     }
 
     // начало проходит через Clinic, где проверяется занятость врача, пациента и кабинета
@@ -51,6 +52,7 @@ public sealed class Appointment
 
         StartedAt = startedAt;
         Status = AppointmentStatus.IN_PROGRESS;
+        DebugLog.Write(nameof(Appointment), $"Прием {Number} начат.");
     }
 
     internal void Call(DateTime calledAt)
@@ -59,6 +61,7 @@ public sealed class Appointment
             throw new InvalidOperationException("Запись уже вызвана или недоступна для вызова.");
 
         CalledAt = calledAt;
+        DebugLog.Write(nameof(Appointment), $"Вызов по записи {Number} отмечен в {calledAt:HH:mm}.");
     }
 
     internal void MarkNoShow(DateTime currentTime)
@@ -69,6 +72,7 @@ public sealed class Appointment
             throw new InvalidOperationException("Неявку можно отметить через 15 минут после начала слота.");
 
         Status = AppointmentStatus.NO_SHOW;
+        DebugLog.Write(nameof(Appointment), $"Неявка по записи {Number} подтверждена врачом.");
     }
 
     public void SetExamination(string complaints, string anamnesis, string examination)
@@ -114,6 +118,7 @@ public sealed class Appointment
 
         FinishedAt = finishedAt;
         Status = AppointmentStatus.COMPLETED;
+        DebugLog.Write(nameof(Appointment), $"Прием {Number} завершен.");
     }
 
     internal void Cancel()
@@ -123,6 +128,7 @@ public sealed class Appointment
 
         Slot.Release(this);
         Status = AppointmentStatus.CANCELLED;
+        DebugLog.Write(nameof(Appointment), $"Запись {Number} отменена.");
     }
 
     private void EnsureInProgress()

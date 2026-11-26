@@ -1,3 +1,5 @@
+using PoliClick.Integration;
+
 namespace PoliClick;
 
 // lock пока нужен только для демонстрации параллельных запросов
@@ -9,6 +11,7 @@ public sealed class Clinic
     private readonly List<Appointment> appointments = [];
     private readonly List<QueueBoard> queueBoards = [];
     private readonly Func<DateTime> now;
+    private readonly IPolicyChecker? policyChecker;
     private readonly object bookingLock = new();
 
     public SlotStorage Schedule { get; } = new();
@@ -17,7 +20,21 @@ public sealed class Clinic
     public IReadOnlyList<QueueBoard> QueueBoards => queueBoards.AsReadOnly();
 
     // подмена времени нужна для демонстрации и проверок без реального ожидания
-    public Clinic(Func<DateTime>? now = null) => this.now = now ?? (() => DateTime.Now);
+    public Clinic(Func<DateTime>? now = null, IPolicyChecker? policyChecker = null)
+    {
+        this.now = now ?? (() => DateTime.Now);
+        this.policyChecker = policyChecker;
+    }
+
+    public bool CheckPolicy(string policyNumber)
+    {
+        Patient.ValidatePolicyNumber(policyNumber);
+        if (policyChecker is null)
+            throw new InvalidOperationException("Проверка полиса ОМС не настроена.");
+
+        DebugLog.Write(nameof(Clinic), "CheckPolicy передает запрос в IPolicyChecker.");
+        return policyChecker.IsPolicyValid(policyNumber);
+    }
 
     public Patient AddPatient(string fullName, DateOnly birthDate, string policyNumber, bool isAttached = true)
     {
@@ -51,6 +68,7 @@ public sealed class Clinic
             if (start <= now())
                 throw new ArgumentException("Расписание создается на будущее время.", nameof(start));
 
+            DebugLog.Write(nameof(Clinic), $"Создание расписания для врача {doctorId}.");
             return Schedule.CreateSlots(doctor, cabinetNumber, start, end);
         }
     }
@@ -91,6 +109,7 @@ public sealed class Clinic
             slot.Reserve(appointment);
             patient.AddAppointment(appointment);
             appointments.Add(appointment);
+            DebugLog.Write(nameof(Clinic), $"Запись {appointment.Number} сохранена.");
             return appointment;
         }
     }
@@ -198,6 +217,7 @@ public sealed class Clinic
                 called.Add(appointment);
             }
 
+            DebugLog.Write(nameof(Clinic), $"Новых вызовов при обновлении очереди: {called.Count}.");
             return called.AsReadOnly();
         }
     }

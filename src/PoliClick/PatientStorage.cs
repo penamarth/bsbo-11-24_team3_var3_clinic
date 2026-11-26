@@ -13,9 +13,14 @@ public sealed class PatientStorage
 
         var patient = new Patient(patients.Count + 1, fullName, birthDate, policyNumber, isAttached);
         patients.Add(patient);
+        DebugLog.Write(nameof(PatientStorage), $"Пациент {patient.Id} добавлен в хранилище.");
         return patient;
     }
 
-    public Patient GetPatient(int patientId) => patients.FirstOrDefault(p => p.Id == patientId)
-        ?? throw new KeyNotFoundException("Пациент не найден.");
+    public Patient GetPatient(int patientId)
+    {
+        DebugLog.Write(nameof(PatientStorage), $"Поиск пациента {patientId}.");
+        return patients.FirstOrDefault(p => p.Id == patientId)
+            ?? throw new KeyNotFoundException("Пациент не найден.");
+    }
 }

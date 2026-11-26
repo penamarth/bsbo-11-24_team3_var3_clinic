@@ -33,6 +33,7 @@ public sealed class SlotStorage
             created.Add(slot);
         }
 
+        DebugLog.Write(nameof(SlotStorage), $"Для врача {doctor.Id} создано слотов: {created.Count}.");
         return created.AsReadOnly();
     }
 

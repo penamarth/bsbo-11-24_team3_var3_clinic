@@ -18,6 +18,7 @@ public sealed class TimeSlot
         CabinetNumber = cabinetNumber;
         Start = start;
         End = end;
+        DebugLog.Write(nameof(TimeSlot), $"Создан слот {Id} на {Start:HH:mm}.");
     }
 
     // бронирование и освобождение вызываются Clinic внутри одной блокировки
@@ -27,6 +28,7 @@ public sealed class TimeSlot
             throw new InvalidOperationException("Это время уже занято. Выберите другой слот.");
 
         reservation = appointment;
+        DebugLog.Write(nameof(TimeSlot), $"Слот {Id} закреплен за записью {appointment.Number}.");
     }
 
     internal void Release(Appointment appointment)
@@ -35,5 +37,6 @@ public sealed class TimeSlot
             throw new InvalidOperationException("Слот занят другой записью.");
 
         reservation = null;
+        DebugLog.Write(nameof(TimeSlot), $"Слот {Id} освобожден.");
     }
 }
