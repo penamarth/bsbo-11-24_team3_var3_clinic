@@ -8,14 +8,22 @@ public sealed class PatientStorage
 
     internal Patient AddPatient(string fullName, DateOnly birthDate, string policyNumber, bool isAttached)
     {
-        if (patients.Any(p => p.PolicyNumber == policyNumber))
+        if (FindPatientByPolicy(policyNumber) is not null)
             throw new InvalidOperationException("Пациент с таким полисом уже есть.");
 
         var patient = new Patient(patients.Count + 1, fullName, birthDate, policyNumber, isAttached);
         patients.Add(patient);
+        DebugLog.Write(nameof(PatientStorage), $"Пациент {patient.Id} добавлен в хранилище.");
         return patient;
     }
 
-    public Patient GetPatient(int patientId) => patients.FirstOrDefault(p => p.Id == patientId)
-        ?? throw new KeyNotFoundException("Пациент не найден.");
+    internal Patient? FindPatientByPolicy(string policyNumber) =>
+        patients.FirstOrDefault(patient => patient.PolicyNumber == policyNumber);
+
+    public Patient GetPatient(int patientId)
+    {
+        DebugLog.Write(nameof(PatientStorage), $"Поиск пациента {patientId}.");
+        return patients.FirstOrDefault(p => p.Id == patientId)
+            ?? throw new KeyNotFoundException("Пациент не найден.");
+    }
 }

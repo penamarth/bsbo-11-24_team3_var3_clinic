@@ -2,6 +2,25 @@ using System.Text;
 using PoliClick;
 
 Console.OutputEncoding = Encoding.UTF8;
+DebugLog.Write(nameof(Program), "Запуск программы.");
+
+if (args.Length == 1 && args[0] == "--adapter-demo")
+{
+    AdapterDemo.Run();
+    return 0;
+}
+
+if (args.Length == 1 && args[0] == "--observer-demo")
+{
+    ObserverDemo.Run();
+    return 0;
+}
+
+if (args.Length == 1 && args[0] == "--attachment-demo")
+{
+    AttachmentDemo.Run();
+    return 0;
+}
 
 if (args.Length == 1 && args[0] == "--queue-demo")
 {
@@ -13,6 +32,9 @@ if (args.Length > 0 && (args.Length != 1 || args[0] != "--demo"))
 {
     Console.WriteLine("Запуск демонстрации: dotnet run --project src/PoliClick -- --demo");
     Console.WriteLine("Автоматическая очередь: dotnet run --project src/PoliClick -- --queue-demo");
+    Console.WriteLine("Адаптер ТФОМС: dotnet run --project src/PoliClick -- --adapter-demo");
+    Console.WriteLine("Наблюдатель: dotnet run --project src/PoliClick -- --observer-demo");
+    Console.WriteLine("Постановка и снятие с учета: dotnet run --project src/PoliClick -- --attachment-demo");
     return 1;
 }
 

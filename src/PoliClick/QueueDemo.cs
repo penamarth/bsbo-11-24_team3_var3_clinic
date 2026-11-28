@@ -4,6 +4,7 @@ internal static class QueueDemo
 {
     public static async Task RunAsync()
     {
+        DebugLog.Write(nameof(QueueDemo), "Запуск демонстрации очереди.");
         Console.WriteLine("ИС 'ПолиКлик': автоматическая очередь");
         Console.WriteLine("Одна секунда демонстрации соответствует пяти минутам расписания.");
         Console.WriteLine("Начало, завершение приемов и отметка неявки заданы сценарием.\n");

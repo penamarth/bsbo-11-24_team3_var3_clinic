@@ -1,14 +1,19 @@
+using PoliClick.Integration;
+
 namespace PoliClick;
 
 // lock пока нужен только для демонстрации параллельных запросов
 // для последовательной консоли он излишен
 public sealed class Clinic
 {
+    private const string ClinicCode = "POLICLICK";
     private readonly PatientStorage patientStorage = new();
     private readonly DoctorStorage doctorStorage = new();
     private readonly List<Appointment> appointments = [];
     private readonly List<QueueBoard> queueBoards = [];
     private readonly Func<DateTime> now;
+    private readonly IPolicyChecker? policyChecker;
+    private readonly IAttachmentRegistry? attachmentRegistry;
     private readonly object bookingLock = new();
 
     public SlotStorage Schedule { get; } = new();
@@ -16,14 +21,76 @@ public sealed class Clinic
     public IReadOnlyList<Doctor> Doctors => doctorStorage.Doctors;
     public IReadOnlyList<QueueBoard> QueueBoards => queueBoards.AsReadOnly();
 
+    public event EventHandler<AppointmentChangedEventArgs>? AppointmentChanged;
+    public event EventHandler<PatientDetachedEventArgs>? PatientDetached;
+
     // подмена времени нужна для демонстрации и проверок без реального ожидания
-    public Clinic(Func<DateTime>? now = null) => this.now = now ?? (() => DateTime.Now);
+    public Clinic(Func<DateTime>? now = null, IPolicyChecker? policyChecker = null)
+    {
+        this.now = now ?? (() => DateTime.Now);
+        this.policyChecker = policyChecker;
+        attachmentRegistry = policyChecker as IAttachmentRegistry;
+        if (attachmentRegistry is not null)
+            attachmentRegistry.ExternalAttachmentRegistered += HandleExternalAttachment;
+    }
+
+    public bool CheckPolicy(string policyNumber)
+    {
+        Patient.ValidatePolicyNumber(policyNumber);
+        if (policyChecker is null)
+            throw new InvalidOperationException("Проверка полиса ОМС не настроена.");
+
+        DebugLog.Write(nameof(Clinic), "CheckPolicy передает запрос в IPolicyChecker.");
+        return policyChecker.IsPolicyValid(policyNumber);
+    }
 
     public Patient AddPatient(string fullName, DateOnly birthDate, string policyNumber, bool isAttached = true)
     {
-        if (birthDate > DateOnly.FromDateTime(now()))
-            throw new ArgumentException("Дата рождения не может быть в будущем.", nameof(birthDate));
-        return patientStorage.AddPatient(fullName, birthDate, policyNumber, isAttached);
+        lock (bookingLock)
+        {
+            ValidateBirthDate(birthDate, DateOnly.FromDateTime(now()));
+            return patientStorage.AddPatient(fullName, birthDate, policyNumber, isAttached);
+        }
+    }
+
+    public Patient AttachPatient(string fullName, DateOnly birthDate, string policyNumber, bool residenceChanged = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fullName);
+        lock (bookingLock)
+        {
+            var today = DateOnly.FromDateTime(now());
+            ValidateBirthDate(birthDate, today);
+            var patient = FindIdentifiedPatient(policyNumber, birthDate);
+            var registry = GetAttachmentRegistry();
+            if (!CheckPolicy(policyNumber))
+                throw new InvalidOperationException("Для прикрепления нужен действующий полис ОМС.");
+
+            registry.RegisterAttachment(policyNumber, ClinicCode, today, residenceChanged);
+            if (patient is null)
+                return patientStorage.AddPatient(fullName, birthDate, policyNumber, isAttached: true);
+
+            patient.SetAttached(true);
+            return patient;
+        }
+    }
+
+    public bool DetachPatient(string policyNumber, DateOnly birthDate)
+    {
+        PatientDetachedEventArgs change;
+        lock (bookingLock)
+        {
+            var patient = FindIdentifiedPatient(policyNumber, birthDate)
+                ?? throw new KeyNotFoundException("Пациент с таким полисом не найден.");
+            if (!patient.IsAttached)
+                return false;
+
+            var currentTime = now();
+            GetAttachmentRegistry().RegisterDetachment(policyNumber, ClinicCode);
+            change = DetachLocally(patient, currentTime);
+        }
+
+        PublishEvent(PatientDetached, change, nameof(PatientDetached));
+        return true;
     }
 
     public Doctor AddDoctor(string fullName, string specialty, int slotMinutes) =>
@@ -51,8 +118,50 @@ public sealed class Clinic
             if (start <= now())
                 throw new ArgumentException("Расписание создается на будущее время.", nameof(start));
 
+            DebugLog.Write(nameof(Clinic), $"Создание расписания для врача {doctorId}.");
             return Schedule.CreateSlots(doctor, cabinetNumber, start, end);
         }
+    }
+
+    public void RemoveScheduleSlot(int slotId, int? replacementSlotId = null)
+    {
+        AppointmentChangedEventArgs change;
+        lock (bookingLock)
+        {
+            var slot = Schedule.GetSlot(slotId);
+            var currentTime = now();
+            if (slot.Start <= currentTime)
+                throw new InvalidOperationException("Удалить можно только будущий слот.");
+
+            var appointment = slot.Reservation;
+            if (appointment is null)
+            {
+                if (replacementSlotId is not null)
+                    throw new InvalidOperationException("В слоте нет записи для переноса.");
+
+                Schedule.RemoveSlot(slot);
+                return;
+            }
+
+            TimeSlot? replacement = null;
+            if (replacementSlotId is int id)
+            {
+                replacement = Schedule.GetSlot(id);
+                if (replacement.Start <= currentTime)
+                    throw new InvalidOperationException("Для переноса нужен будущий слот.");
+
+                appointment.MoveTo(replacement);
+            }
+            else
+            {
+                appointment.Cancel();
+            }
+
+            Schedule.RemoveSlot(slot);
+            change = new AppointmentChangedEventArgs(appointment, slot, replacement);
+        }
+
+        PublishEvent(AppointmentChanged, change, nameof(AppointmentChanged));
     }
 
     public IReadOnlyList<TimeSlot> FindFreeSlots(string specialty, DateOnly date, int? doctorId = null)
@@ -91,18 +200,22 @@ public sealed class Clinic
             slot.Reserve(appointment);
             patient.AddAppointment(appointment);
             appointments.Add(appointment);
+            DebugLog.Write(nameof(Clinic), $"Запись {appointment.Number} сохранена.");
             return appointment;
         }
     }
 
     public Appointment OpenAppointment(int doctorId, int appointmentId)
     {
-        var appointment = appointments.FirstOrDefault(a => a.Id == appointmentId)
-            ?? throw new KeyNotFoundException("Запись на прием не найдена.");
-        if (appointment.Doctor.Id != doctorId)
-            throw new InvalidOperationException("Эту запись может открыть только назначенный врач.");
+        lock (bookingLock)
+        {
+            var appointment = appointments.FirstOrDefault(a => a.Id == appointmentId)
+                ?? throw new KeyNotFoundException("Запись на прием не найдена.");
+            if (appointment.Doctor.Id != doctorId)
+                throw new InvalidOperationException("Эту запись может открыть только назначенный врач.");
 
-        return appointment;
+            return appointment;
+        }
     }
 
     public Appointment StartAppointment(int doctorId, int appointmentId)
@@ -198,6 +311,7 @@ public sealed class Clinic
                 called.Add(appointment);
             }
 
+            DebugLog.Write(nameof(Clinic), $"Новых вызовов при обновлении очереди: {called.Count}.");
             return called.AsReadOnly();
         }
     }
@@ -208,6 +322,78 @@ public sealed class Clinic
         {
             var appointment = OpenAppointment(doctorId, appointmentId);
             appointment.MarkNoShow(now());
+        }
+    }
+
+    private void HandleExternalAttachment(string policyNumber)
+    {
+        PatientDetachedEventArgs change;
+        lock (bookingLock)
+        {
+            var patient = patientStorage.FindPatientByPolicy(policyNumber);
+            if (patient is null || !patient.IsAttached)
+                return;
+
+            var attachedClinic = GetAttachmentRegistry().GetAttachedClinic(policyNumber);
+            if (attachedClinic is null || attachedClinic == ClinicCode)
+                return;
+
+            change = DetachLocally(patient, now());
+        }
+
+        PublishEvent(PatientDetached, change, nameof(PatientDetached));
+    }
+
+    private static PatientDetachedEventArgs DetachLocally(Patient patient, DateTime currentTime)
+    {
+        var cancelledAppointmentNumbers = new List<string>();
+        foreach (var appointment in patient.Appointments.Where(appointment =>
+            appointment.Status == AppointmentStatus.PLANNED && appointment.Slot.Start > currentTime))
+        {
+            appointment.Cancel();
+            cancelledAppointmentNumbers.Add(appointment.Number);
+        }
+
+        patient.SetAttached(false);
+        DebugLog.Write(nameof(Clinic), $"Пациент {patient.Id} откреплен. Отменено записей {cancelledAppointmentNumbers.Count}.");
+        return new PatientDetachedEventArgs(patient.Id, cancelledAppointmentNumbers);
+    }
+
+    private IAttachmentRegistry GetAttachmentRegistry() => attachmentRegistry
+        ?? throw new InvalidOperationException("Обмен сведениями о прикреплении с ТФОМС не настроен.");
+
+    private Patient? FindIdentifiedPatient(string policyNumber, DateOnly birthDate)
+    {
+        Patient.ValidatePolicyNumber(policyNumber);
+        var patient = patientStorage.FindPatientByPolicy(policyNumber);
+        if (patient is not null && patient.BirthDate != birthDate)
+            throw new InvalidOperationException("Дата рождения не совпадает с данными пациента.");
+
+        return patient;
+    }
+
+    private static void ValidateBirthDate(DateOnly birthDate, DateOnly currentDate)
+    {
+        if (birthDate > currentDate)
+            throw new ArgumentException("Дата рождения не может быть в будущем.", nameof(birthDate));
+    }
+
+    private void PublishEvent<TEventArgs>(EventHandler<TEventArgs>? handlers, TEventArgs change, string eventName)
+        where TEventArgs : EventArgs
+    {
+        if (handlers is null)
+            return;
+
+        foreach (EventHandler<TEventArgs> handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(this, change);
+            }
+            catch (Exception error)
+            {
+                DebugLog.Write(nameof(Clinic), $"Ошибка подписчика {eventName} ({error.GetType().Name}).");
+            }
         }
     }
 

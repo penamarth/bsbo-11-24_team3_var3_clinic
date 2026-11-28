@@ -8,24 +8,30 @@ public sealed class Patient
     public string FullName { get; }
     public DateOnly BirthDate { get; }
     public string PolicyNumber { get; }
-    public bool IsAttached { get; }
+    public bool IsAttached { get; private set; }
     public IReadOnlyList<Appointment> Appointments => appointments.AsReadOnly();
 
     internal Patient(int id, string fullName, DateOnly birthDate,
         string policyNumber, bool isAttached)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fullName);
-        if (policyNumber is null || policyNumber.Length != 16 ||
-            policyNumber.Any(c => c is < '0' or > '9'))
-        {
-            throw new ArgumentException("Номер полиса должен содержать 16 цифр.", nameof(policyNumber));
-        }
+        ValidatePolicyNumber(policyNumber);
 
         Id = id;
         FullName = fullName.Trim();
         BirthDate = birthDate;
         PolicyNumber = policyNumber;
         IsAttached = isAttached;
+        DebugLog.Write(nameof(Patient), $"Создан пациент {Id}.");
+    }
+
+    internal static void ValidatePolicyNumber(string policyNumber)
+    {
+        if (policyNumber is null || policyNumber.Length != 16 ||
+            policyNumber.Any(c => c is < '0' or > '9'))
+        {
+            throw new ArgumentException("Номер полиса должен содержать 16 цифр.", nameof(policyNumber));
+        }
     }
 
     public bool HasActiveAppointment(string specialty) => appointments.Any(a =>
@@ -36,5 +42,15 @@ public sealed class Patient
         .OrderBy(a => a.StartedAt)
         .ToList().AsReadOnly();
 
-    internal void AddAppointment(Appointment appointment) => appointments.Add(appointment);
+    internal void SetAttached(bool attached)
+    {
+        IsAttached = attached;
+        DebugLog.Write(nameof(Patient), $"Прикрепление пациента {Id}: {attached}.");
+    }
+
+    internal void AddAppointment(Appointment appointment)
+    {
+        appointments.Add(appointment);
+        DebugLog.Write(nameof(Patient), $"Запись {appointment.Number} добавлена пациенту {Id}.");
+    }
 }
