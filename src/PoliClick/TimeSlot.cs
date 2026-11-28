@@ -10,6 +10,7 @@ public sealed class TimeSlot
     public DateTime Start { get; }
     public DateTime End { get; }
     public bool IsFree => reservation is null;
+    internal Appointment? Reservation => reservation;
 
     internal TimeSlot(int id, Doctor doctor, string cabinetNumber, DateTime start, DateTime end)
     {

@@ -19,9 +19,9 @@ public sealed class Appointment
     public int Id { get; }
     public string Number => $"A{Id:D4}";
     public Patient Patient { get; }
-    public Doctor Doctor { get; }
-    public string CabinetNumber { get; }
-    public TimeSlot Slot { get; }
+    public Doctor Doctor { get; private set; }
+    public string CabinetNumber { get; private set; }
+    public TimeSlot Slot { get; private set; }
     public AppointmentStatus Status { get; private set; } = AppointmentStatus.PLANNED;
     public bool IsActive => Status is AppointmentStatus.PLANNED or AppointmentStatus.IN_PROGRESS;
     public DateTime? StartedAt { get; private set; }
@@ -129,6 +129,25 @@ public sealed class Appointment
         Slot.Release(this);
         Status = AppointmentStatus.CANCELLED;
         DebugLog.Write(nameof(Appointment), $"Запись {Number} отменена.");
+    }
+
+    internal void MoveTo(TimeSlot newSlot)
+    {
+        if (Status != AppointmentStatus.PLANNED)
+            throw new InvalidOperationException("Перенести можно только запланированную запись.");
+        if (newSlot.Doctor.Id == Doctor.Id ||
+            !string.Equals(newSlot.Doctor.Specialty, Doctor.Specialty, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Для переноса выберите другого врача той же специальности.");
+        }
+
+        newSlot.Reserve(this);
+        Slot.Release(this);
+        Slot = newSlot;
+        Doctor = newSlot.Doctor;
+        CabinetNumber = newSlot.CabinetNumber;
+        CalledAt = null;
+        DebugLog.Write(nameof(Appointment), $"Запись {Number} перенесена в слот {newSlot.Id}.");
     }
 
     private void EnsureInProgress()

@@ -3,6 +3,7 @@ namespace PoliClick;
 public sealed class SlotStorage
 {
     private readonly List<TimeSlot> slots = [];
+    private int lastSlotId;
 
     public IReadOnlyList<TimeSlot> Slots => slots.AsReadOnly();
 
@@ -28,7 +29,7 @@ public sealed class SlotStorage
         var created = new List<TimeSlot>();
         for (var time = start; time < end; time += duration)
         {
-            var slot = new TimeSlot(slots.Count + 1, doctor, cabinetNumber, time, time + duration);
+            var slot = new TimeSlot(++lastSlotId, doctor, cabinetNumber, time, time + duration);
             slots.Add(slot);
             created.Add(slot);
         }
@@ -39,6 +40,16 @@ public sealed class SlotStorage
 
     internal TimeSlot GetSlot(int slotId) => slots.FirstOrDefault(s => s.Id == slotId)
         ?? throw new KeyNotFoundException("Слот не найден.");
+
+    internal void RemoveSlot(TimeSlot slot)
+    {
+        if (!slot.IsFree)
+            throw new InvalidOperationException("Перед удалением слота нужно перенести или отменить запись.");
+        if (!slots.Remove(slot))
+            throw new KeyNotFoundException("Слот не найден.");
+
+        DebugLog.Write(nameof(SlotStorage), $"Слот {slot.Id} удален из расписания.");
+    }
 
     public IReadOnlyList<DateOnly> GetFreeDates(string specialty, DateTime after, DateOnly dateTo,
         int? doctorId = null)

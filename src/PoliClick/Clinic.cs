@@ -19,6 +19,8 @@ public sealed class Clinic
     public IReadOnlyList<Doctor> Doctors => doctorStorage.Doctors;
     public IReadOnlyList<QueueBoard> QueueBoards => queueBoards.AsReadOnly();
 
+    public event EventHandler<AppointmentChangedEventArgs>? AppointmentChanged;
+
     // подмена времени нужна для демонстрации и проверок без реального ожидания
     public Clinic(Func<DateTime>? now = null, IPolicyChecker? policyChecker = null)
     {
@@ -73,6 +75,47 @@ public sealed class Clinic
         }
     }
 
+    public void RemoveScheduleSlot(int slotId, int? replacementSlotId = null)
+    {
+        AppointmentChangedEventArgs change;
+        lock (bookingLock)
+        {
+            var slot = Schedule.GetSlot(slotId);
+            var currentTime = now();
+            if (slot.Start <= currentTime)
+                throw new InvalidOperationException("Удалить можно только будущий слот.");
+
+            var appointment = slot.Reservation;
+            if (appointment is null)
+            {
+                if (replacementSlotId is not null)
+                    throw new InvalidOperationException("В слоте нет записи для переноса.");
+
+                Schedule.RemoveSlot(slot);
+                return;
+            }
+
+            TimeSlot? replacement = null;
+            if (replacementSlotId is int id)
+            {
+                replacement = Schedule.GetSlot(id);
+                if (replacement.Start <= currentTime)
+                    throw new InvalidOperationException("Для переноса нужен будущий слот.");
+
+                appointment.MoveTo(replacement);
+            }
+            else
+            {
+                appointment.Cancel();
+            }
+
+            Schedule.RemoveSlot(slot);
+            change = new AppointmentChangedEventArgs(appointment, slot, replacement);
+        }
+
+        PublishAppointmentChanged(change);
+    }
+
     public IReadOnlyList<TimeSlot> FindFreeSlots(string specialty, DateOnly date, int? doctorId = null)
     {
         lock (bookingLock)
@@ -116,12 +159,15 @@ public sealed class Clinic
 
     public Appointment OpenAppointment(int doctorId, int appointmentId)
     {
-        var appointment = appointments.FirstOrDefault(a => a.Id == appointmentId)
-            ?? throw new KeyNotFoundException("Запись на прием не найдена.");
-        if (appointment.Doctor.Id != doctorId)
-            throw new InvalidOperationException("Эту запись может открыть только назначенный врач.");
+        lock (bookingLock)
+        {
+            var appointment = appointments.FirstOrDefault(a => a.Id == appointmentId)
+                ?? throw new KeyNotFoundException("Запись на прием не найдена.");
+            if (appointment.Doctor.Id != doctorId)
+                throw new InvalidOperationException("Эту запись может открыть только назначенный врач.");
 
-        return appointment;
+            return appointment;
+        }
     }
 
     public Appointment StartAppointment(int doctorId, int appointmentId)
@@ -228,6 +274,25 @@ public sealed class Clinic
         {
             var appointment = OpenAppointment(doctorId, appointmentId);
             appointment.MarkNoShow(now());
+        }
+    }
+
+    private void PublishAppointmentChanged(AppointmentChangedEventArgs change)
+    {
+        var handlers = AppointmentChanged;
+        if (handlers is null)
+            return;
+
+        foreach (EventHandler<AppointmentChangedEventArgs> handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                handler(this, change);
+            }
+            catch (Exception error)
+            {
+                DebugLog.Write(nameof(Clinic), $"Ошибка подписчика AppointmentChanged ({error.GetType().Name}).");
+            }
         }
     }
 
