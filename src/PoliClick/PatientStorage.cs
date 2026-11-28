@@ -8,7 +8,7 @@ public sealed class PatientStorage
 
     internal Patient AddPatient(string fullName, DateOnly birthDate, string policyNumber, bool isAttached)
     {
-        if (patients.Any(p => p.PolicyNumber == policyNumber))
+        if (FindPatientByPolicy(policyNumber) is not null)
             throw new InvalidOperationException("Пациент с таким полисом уже есть.");
 
         var patient = new Patient(patients.Count + 1, fullName, birthDate, policyNumber, isAttached);
@@ -16,6 +16,9 @@ public sealed class PatientStorage
         DebugLog.Write(nameof(PatientStorage), $"Пациент {patient.Id} добавлен в хранилище.");
         return patient;
     }
+
+    internal Patient? FindPatientByPolicy(string policyNumber) =>
+        patients.FirstOrDefault(patient => patient.PolicyNumber == policyNumber);
 
     public Patient GetPatient(int patientId)
     {

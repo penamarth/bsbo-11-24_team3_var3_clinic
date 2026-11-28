@@ -8,7 +8,7 @@ public sealed class Patient
     public string FullName { get; }
     public DateOnly BirthDate { get; }
     public string PolicyNumber { get; }
-    public bool IsAttached { get; }
+    public bool IsAttached { get; private set; }
     public IReadOnlyList<Appointment> Appointments => appointments.AsReadOnly();
 
     internal Patient(int id, string fullName, DateOnly birthDate,
@@ -41,6 +41,12 @@ public sealed class Patient
         .Where(a => a.Status == AppointmentStatus.COMPLETED)
         .OrderBy(a => a.StartedAt)
         .ToList().AsReadOnly();
+
+    internal void SetAttached(bool attached)
+    {
+        IsAttached = attached;
+        DebugLog.Write(nameof(Patient), $"Прикрепление пациента {Id}: {attached}.");
+    }
 
     internal void AddAppointment(Appointment appointment)
     {
