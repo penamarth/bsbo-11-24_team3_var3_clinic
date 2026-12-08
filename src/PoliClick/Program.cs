@@ -4,6 +4,12 @@ using PoliClick;
 Console.OutputEncoding = Encoding.UTF8;
 DebugLog.Write(nameof(Program), "Запуск программы.");
 
+if (args.Length == 1 && args[0] == "--interactive")
+{
+    new ClinicConsole().Run();
+    return 0;
+}
+
 if (args.Length == 1 && args[0] == "--adapter-demo")
 {
     AdapterDemo.Run();
@@ -22,6 +28,12 @@ if (args.Length == 1 && args[0] == "--attachment-demo")
     return 0;
 }
 
+if (args.Length == 1 && args[0] == "--prototype-demo")
+{
+    PrototypeDemo.Run();
+    return 0;
+}
+
 if (args.Length == 1 && args[0] == "--queue-demo")
 {
     await QueueDemo.RunAsync();
@@ -30,10 +42,12 @@ if (args.Length == 1 && args[0] == "--queue-demo")
 
 if (args.Length > 0 && (args.Length != 1 || args[0] != "--demo"))
 {
+    Console.WriteLine("Интерактивный режим: dotnet run --project src/PoliClick -- --interactive");
     Console.WriteLine("Запуск демонстрации: dotnet run --project src/PoliClick -- --demo");
     Console.WriteLine("Автоматическая очередь: dotnet run --project src/PoliClick -- --queue-demo");
     Console.WriteLine("Адаптер ТФОМС: dotnet run --project src/PoliClick -- --adapter-demo");
     Console.WriteLine("Наблюдатель: dotnet run --project src/PoliClick -- --observer-demo");
+    Console.WriteLine("Прототип: dotnet run --project src/PoliClick -- --prototype-demo");
     Console.WriteLine("Постановка и снятие с учета: dotnet run --project src/PoliClick -- --attachment-demo");
     return 1;
 }

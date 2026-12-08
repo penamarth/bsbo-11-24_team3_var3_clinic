@@ -18,7 +18,9 @@ internal static class AttachmentDemo
         var birthDate = new DateOnly(1998, 4, 12);
         var api = new DemoTfomsApi([ActivePolicy]);
         var clinic = new Clinic(() => currentTime, new TfomsAdapter(api, useNewApi: true));
-        clinic.PatientDetached += WriteDetachmentNotice;
+        var notifications = new DemoNotificationApi();
+        var notifier = new PatientNotifier(new NotificationAdapter(notifications));
+        clinic.PatientDetached += notifier.OnPatientDetached;
 
         ShowRejection<InvalidOperationException>("Недействующий полис", () =>
             clinic.AttachPatient(PatientName, birthDate, InactivePolicy));
@@ -40,6 +42,7 @@ internal static class AttachmentDemo
         var future = clinic.BookAppointment(patient.Id, slots[1].Id);
         Console.WriteLine("\nМедрегистратор открепляет пациента.");
         clinic.DetachPatient(ActivePolicy, birthDate);
+        PrintLatestNotification(notifications);
         Console.WriteLine($"Запись {future.Number} получила статус {future.Status}. " +
             $"Слот свободен: {future.Slot.IsFree}. Завершенных приемов в истории: {patient.GetMedicalHistory().Count}.");
         ShowRejection<InvalidOperationException>("Попытка записаться после открепления", () =>
@@ -52,6 +55,7 @@ internal static class AttachmentDemo
         Console.WriteLine("Учебный ТФОМС сообщает о прикреплении к другой поликлинике.");
         if (api.SimulateExternalAttachment(ActivePolicy, "CLINIC-2", today) != "OK")
             throw new InvalidOperationException("Учебный ТФОМС не зарегистрировал смену поликлиники.");
+        PrintLatestNotification(notifications);
 
         ShowRejection<InvalidOperationException>("Повторная смена раньше чем через год", () =>
             clinic.AttachPatient(PatientName, birthDate, ActivePolicy));
@@ -64,13 +68,10 @@ internal static class AttachmentDemo
             clinicWithoutConnection.AttachPatient(PatientName, birthDate, ActivePolicy));
     }
 
-    private static void WriteDetachmentNotice(object? sender, PatientDetachedEventArgs change)
+    private static void PrintLatestNotification(DemoNotificationApi api)
     {
-        var message = $"[Уведомление] Пациент {change.PatientId} откреплен от поликлиники.";
-        if (change.CancelledAppointmentNumbers.Count > 0)
-            message += $" Отменены записи {string.Join(", ", change.CancelledAppointmentNumbers)}.";
-
-        Console.WriteLine(message);
+        var delivery = api.GetDeliveredMessages()[^1];
+        Console.WriteLine($"[Уведомление] {delivery.RecipientKey}. {delivery.Body}");
     }
 
     private static void ShowRejection<TException>(string scenario, Action action) where TException : Exception

@@ -19,12 +19,7 @@ public sealed class SlotStorage
         if ((end - start).Ticks % duration.Ticks != 0)
             throw new ArgumentException("Интервал работы должен делиться на длительность слота без остатка.");
 
-        // проверяем весь интервал до добавления, при ошибке расписание не меняется
-        if (slots.Any(s => start < s.End && end > s.Start &&
-            (s.Doctor.Id == doctor.Id || s.CabinetNumber == cabinetNumber)))
-        {
-            throw new InvalidOperationException("Врач или кабинет уже занят в этом интервале.");
-        }
+        EnsureIntervalAvailable(doctor, cabinetNumber, start, end);
 
         var created = new List<TimeSlot>();
         for (var time = start; time < end; time += duration)
@@ -36,6 +31,33 @@ public sealed class SlotStorage
 
         DebugLog.Write(nameof(SlotStorage), $"Для врача {doctor.Id} создано слотов: {created.Count}.");
         return created.AsReadOnly();
+    }
+
+    internal IReadOnlyList<TimeSlot> CopySlots(Doctor doctor, DateOnly sourceDate, DateOnly targetDate,
+        DateTime currentTime)
+    {
+        if (sourceDate == targetDate)
+            throw new ArgumentException("Выберите другую дату для копии расписания.", nameof(targetDate));
+
+        var source = slots.Where(slot => slot.Doctor.Id == doctor.Id &&
+                DateOnly.FromDateTime(slot.Start) == sourceDate)
+            .OrderBy(slot => slot.Start).ToList();
+        if (source.Count == 0)
+            throw new InvalidOperationException("На исходную дату у врача нет слотов для копирования.");
+
+        var copies = source.Select((slot, index) => slot.CloneForDate(lastSlotId + index + 1, targetDate)).ToList();
+        foreach (var slot in copies)
+        {
+            if (slot.Start <= currentTime)
+                throw new InvalidOperationException("Копии слотов должны начинаться в будущем.");
+
+            EnsureIntervalAvailable(slot.Doctor, slot.CabinetNumber, slot.Start, slot.End);
+        }
+
+        slots.AddRange(copies);
+        lastSlotId += copies.Count;
+        DebugLog.Write(nameof(SlotStorage), $"Для врача {doctor.Id} скопировано слотов: {copies.Count}.");
+        return copies.AsReadOnly();
     }
 
     internal TimeSlot GetSlot(int slotId) => slots.FirstOrDefault(s => s.Id == slotId)
@@ -71,5 +93,14 @@ public sealed class SlotStorage
                 (doctorId is null || s.Doctor.Id == doctorId))
             .OrderBy(s => s.Start).ThenBy(s => s.Doctor.FullName)
             .ToList().AsReadOnly();
+    }
+
+    private void EnsureIntervalAvailable(Doctor doctor, string cabinetNumber, DateTime start, DateTime end)
+    {
+        if (slots.Any(slot => start < slot.End && end > slot.Start &&
+            (slot.Doctor.Id == doctor.Id || slot.CabinetNumber == cabinetNumber)))
+        {
+            throw new InvalidOperationException("Врач или кабинет уже занят в этом интервале.");
+        }
     }
 }

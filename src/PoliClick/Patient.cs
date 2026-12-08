@@ -1,11 +1,9 @@
 namespace PoliClick;
 
-public sealed class Patient
+public sealed class Patient : User
 {
     private readonly List<Appointment> appointments = [];
 
-    public int Id { get; }
-    public string FullName { get; }
     public DateOnly BirthDate { get; }
     public string PolicyNumber { get; }
     public bool IsAttached { get; private set; }
@@ -13,12 +11,10 @@ public sealed class Patient
 
     internal Patient(int id, string fullName, DateOnly birthDate,
         string policyNumber, bool isAttached)
+        : base(id, fullName)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(fullName);
         ValidatePolicyNumber(policyNumber);
 
-        Id = id;
-        FullName = fullName.Trim();
         BirthDate = birthDate;
         PolicyNumber = policyNumber;
         IsAttached = isAttached;
