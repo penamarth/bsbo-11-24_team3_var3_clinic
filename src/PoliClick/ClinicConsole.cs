@@ -15,7 +15,6 @@ internal sealed class ClinicConsole
     private readonly Clinic clinic;
     private readonly PatientNotifier notifier;
     private DateTime currentTime = DateTime.Today.AddHours(8);
-    private static bool IsTerminal => !Console.IsInputRedirected && !Console.IsOutputRedirected;
 
     public ClinicConsole()
     {
@@ -111,7 +110,8 @@ internal sealed class ClinicConsole
         [
             new("Провести прием", ConductAppointment),
             new("Подтвердить неявку", MarkNoShow),
-            new("Посмотреть табло", ShowQueue)
+            new("Посмотреть табло", ShowQueue),
+            new("Приемы на сегодня", ShowTodaysAppointments)
         ]);
 
     private void Menu(string title, string exitLabel, IReadOnlyList<MenuItem> options, string? introduction = null)
@@ -127,11 +127,8 @@ internal sealed class ClinicConsole
                 Console.WriteLine();
                 introduction = null;
             }
-            WriteOptions(options, option => option.Title);
-            Console.WriteLine($"  0. {exitLabel}");
-            Console.WriteLine();
-
-            var input = ReadLine($"Пункт меню (0–{options.Count})");
+            var input = ConsoleChoices.Read(options, option => option.Title,
+                $"Пункт меню (0–{options.Count})", exitLabel);
             if (!int.TryParse(input, out var selected) || selected < 0 || selected > options.Count)
             {
                 Console.WriteLine("\nВыберите номер пункта меню.");
@@ -164,7 +161,7 @@ internal sealed class ClinicConsole
 
     private void DrawScreen(string title)
     {
-        if (IsTerminal)
+        if (ConsoleChoices.IsTerminal)
         {
             try
             {
@@ -185,11 +182,11 @@ internal sealed class ClinicConsole
 
     private static void WaitForMenu()
     {
-        if (!IsTerminal)
+        if (!ConsoleChoices.IsTerminal)
             return;
 
         Console.WriteLine();
-        ReadLine("Нажмите Enter, чтобы вернуться в меню");
+        ConsoleChoices.ReadLine("Нажмите Enter, чтобы вернуться в меню");
     }
 
     private void AttachPatient()
@@ -223,16 +220,103 @@ internal sealed class ClinicConsole
 
     private void BookAppointment()
     {
-        var patient = ChoosePatient();
-        var specialty = Choose("Специальность", clinic.GetSpecialties(), item => item);
-        var searchByDoctor = Choose<bool>("Способ поиска", [false, true],
-            byDoctor => byDoctor ? "По ФИО врача" : "По дате");
-        int? doctorId = searchByDoctor ? Choose("Врач", clinic.GetDoctors(specialty), DescribeDoctor).Id : null;
-        var date = Choose("День приема", clinic.GetFreeDates(specialty, doctorId), DescribeDate);
-        var slot = Choose("Свободное время", clinic.FindFreeSlots(specialty, date, doctorId), DescribeSlot);
-        var appointment = clinic.BookAppointment(patient.Id, slot.Id);
-        Console.WriteLine($"\nОформлена запись {appointment.Number}.");
-        Console.WriteLine($"{appointment.Slot.Start:dd.MM.yyyy HH:mm}, {appointment.Doctor.FullName}, кабинет {appointment.CabinetNumber}.");
+        const string back = "Назад";
+        var step = BookingStep.Patient;
+        var patientId = 0;
+        var specialty = "";
+        int? doctorId = null;
+        DateOnly date = default;
+
+        while (true)
+        {
+            switch (step)
+            {
+                case BookingStep.Patient:
+                {
+                    var patients = clinic.Patients;
+                    var selected = ChooseIndex("Пациент", patients, DescribePatient, back);
+                    if (selected < 0)
+                        return;
+                    patientId = patients[selected].Id;
+                    step = BookingStep.Specialty;
+                    break;
+                }
+                case BookingStep.Specialty:
+                {
+                    var specialties = clinic.GetSpecialties();
+                    var selected = ChooseIndex("Специальность", specialties, item => item, back);
+                    if (selected < 0)
+                    {
+                        step = BookingStep.Patient;
+                        break;
+                    }
+                    specialty = specialties[selected];
+                    step = BookingStep.SearchMode;
+                    break;
+                }
+                case BookingStep.SearchMode:
+                {
+                    doctorId = null;
+                    var selected = ChooseIndex<string>("Способ поиска", ["По дате", "По ФИО врача"], item => item, back);
+                    step = selected switch
+                    {
+                        0 => BookingStep.Date,
+                        1 => BookingStep.Doctor,
+                        _ => BookingStep.Specialty
+                    };
+                    break;
+                }
+                case BookingStep.Doctor:
+                {
+                    var doctors = clinic.GetDoctors(specialty);
+                    var selected = ChooseIndex("Врач", doctors, DescribeDoctor, back);
+                    if (selected < 0)
+                    {
+                        step = BookingStep.SearchMode;
+                        break;
+                    }
+                    doctorId = doctors[selected].Id;
+                    step = BookingStep.Date;
+                    break;
+                }
+                case BookingStep.Date:
+                {
+                    var dates = clinic.GetFreeDates(specialty, doctorId);
+                    var selected = ChooseIndex("День приема", dates, DescribeDate, back);
+                    if (selected < 0)
+                    {
+                        step = doctorId.HasValue ? BookingStep.Doctor : BookingStep.SearchMode;
+                        break;
+                    }
+                    date = dates[selected];
+                    step = BookingStep.Slot;
+                    break;
+                }
+                case BookingStep.Slot:
+                {
+                    var slots = clinic.FindFreeSlots(specialty, date, doctorId);
+                    var selected = ChooseIndex($"Свободное время | {DescribeDate(date)}", slots,
+                        slot => $"{slot.Start:HH:mm}–{slot.End:HH:mm}, кабинет {slot.CabinetNumber}, {slot.Doctor.FullName}", back);
+                    if (selected < 0)
+                    {
+                        step = BookingStep.Date;
+                        break;
+                    }
+
+                    var slot = slots[selected];
+                    Console.WriteLine($"\n{slot.Doctor.FullName}");
+                    Console.WriteLine($"{slot.Start:dd.MM.yyyy HH:mm}–{slot.End:HH:mm}, кабинет {slot.CabinetNumber}.");
+                    if (ChooseIndex<string>("Подтверждение записи", ["Подтвердить запись"], item => item,
+                            backLabel: "Назад к списку слотов", selectBack: true) < 0)
+                        break;
+
+                    var appointment = clinic.BookAppointment(patientId, slot.Id);
+                    Console.WriteLine($"\nОформлена запись {appointment.Number}.");
+                    Console.WriteLine($"{slot.Start:dd.MM.yyyy HH:mm}, {appointment.Doctor.FullName}, кабинет {appointment.CabinetNumber}.");
+                    return;
+                }
+            }
+        }
     }
 
     private void ShowAppointments()
@@ -329,8 +413,8 @@ internal sealed class ClinicConsole
     private void ConductAppointment()
     {
         var doctor = ChooseDoctor();
-        var selected = Choose("Запись на сегодня", GetDoctorAppointments(doctor)
-            .Where(item => item.Slot.Start.Date == currentTime.Date && item.IsActive).ToList(), DescribeAppointment);
+        var selected = Choose("Запись на сегодня", GetTodaysAppointments(doctor)
+            .Where(item => item.IsActive).ToList(), DescribeAppointment);
         var appointment = selected.Status == AppointmentStatus.IN_PROGRESS
             ? clinic.OpenAppointment(doctor.Id, selected.Id)
             : null;
@@ -365,11 +449,26 @@ internal sealed class ClinicConsole
     private void MarkNoShow()
     {
         var doctor = ChooseDoctor();
-        var appointment = Choose("Запись с опозданием от 15 минут", GetDoctorAppointments(doctor)
-            .Where(item => item.Status == AppointmentStatus.PLANNED && item.Slot.Start.Date == currentTime.Date &&
+        var appointment = Choose("Запись с опозданием от 15 минут", GetTodaysAppointments(doctor)
+            .Where(item => item.Status == AppointmentStatus.PLANNED &&
                 currentTime - item.Slot.Start >= TimeSpan.FromMinutes(15)).ToList(), DescribeAppointment);
         clinic.MarkNoShow(doctor.Id, appointment.Id);
         Console.WriteLine($"Неявка по записи {appointment.Number} подтверждена.");
+    }
+
+    private void ShowTodaysAppointments()
+    {
+        var doctor = ChooseDoctor();
+        var appointments = GetTodaysAppointments(doctor);
+        Console.WriteLine($"\n{doctor.FullName} | {currentTime:dd.MM.yyyy}");
+        if (appointments.Count == 0)
+            Console.WriteLine("На сегодня записей нет.");
+
+        foreach (var appointment in appointments)
+        {
+            Console.WriteLine($"{appointment.Slot.Start:HH:mm} | кабинет {appointment.CabinetNumber} | " +
+                $"{appointment.Number} | {appointment.Patient.FullName} | {DescribeAppointmentState(appointment)}");
+        }
     }
 
     private void ShowQueue()
@@ -402,9 +501,9 @@ internal sealed class ClinicConsole
         Console.WriteLine($"\nУчебное время {currentTime:dd.MM.yyyy HH:mm}.");
     }
 
-    private IReadOnlyList<Appointment> GetDoctorAppointments(Doctor doctor) => clinic.Patients
+    private IReadOnlyList<Appointment> GetTodaysAppointments(Doctor doctor) => clinic.Patients
         .SelectMany(patient => patient.Appointments)
-        .Where(appointment => appointment.Doctor.Id == doctor.Id)
+        .Where(appointment => appointment.Doctor.Id == doctor.Id && appointment.Slot.Start.Date == currentTime.Date)
         .OrderBy(appointment => appointment.Slot.Start).ToList();
 
     private IReadOnlyList<TimeSlot> GetDoctorSlots(Doctor doctor) => clinic.Schedule.Slots
@@ -436,8 +535,7 @@ internal sealed class ClinicConsole
             return ReadDate(label);
 
         Console.WriteLine($"\n{label}");
-        WriteOptions(dates, DescribeDate);
-        var input = ReadInput("Номер из списка или дата (дд.мм.гггг)");
+        var input = ConsoleChoices.Read(dates, DescribeDate, "Номер из списка или дата (дд.мм.гггг)").Trim();
         if (int.TryParse(input, out var selected) && selected >= 1 && selected <= dates.Count)
             return dates[selected - 1];
         if (TryParseDate(input, out var date))
@@ -446,9 +544,11 @@ internal sealed class ClinicConsole
         throw new FormatException("Выберите номер из списка или введите дату в формате дд.мм.гггг.");
     }
 
-    private Patient ChoosePatient() => Choose("Пациент", clinic.Patients, patient => $"{patient.FullName} (ID {patient.Id})");
+    private Patient ChoosePatient() => Choose("Пациент", clinic.Patients, DescribePatient);
 
     private Doctor ChooseDoctor() => Choose("Врач", clinic.Doctors, DescribeDoctor);
+
+    private static string DescribePatient(Patient patient) => $"{patient.FullName} (ID {patient.Id})";
 
     private static string DescribeDoctor(Doctor doctor) => $"{doctor.FullName}, {doctor.Specialty}";
 
@@ -471,25 +571,42 @@ internal sealed class ClinicConsole
     private static string DescribeAppointment(Appointment appointment) =>
         $"{appointment.Number}, {appointment.Slot.Start:dd.MM.yyyy HH:mm}, кабинет {appointment.CabinetNumber}, {appointment.Status}";
 
-    private static T Choose<T>(string label, IReadOnlyList<T> items, Func<T, string> describe)
+    private static string DescribeAppointmentState(Appointment appointment) => appointment.Status switch
     {
-        if (items.Count == 0)
+        AppointmentStatus.PLANNED when appointment.CalledAt is { } time => $"Вызван в {time:HH:mm}",
+        AppointmentStatus.PLANNED => "Ожидает вызова",
+        AppointmentStatus.IN_PROGRESS => "Идет прием",
+        AppointmentStatus.COMPLETED => "Завершен",
+        AppointmentStatus.CANCELLED => "Отменен",
+        AppointmentStatus.NO_SHOW => "Неявка",
+        _ => appointment.Status.ToString()
+    };
+
+    private static T Choose<T>(string label, IReadOnlyList<T> items, Func<T, string> describe) =>
+        items[ChooseIndex(label, items, describe)];
+
+    private static int ChooseIndex<T>(string label, IReadOnlyList<T> items, Func<T, string> describe,
+        string? backLabel = null, bool selectBack = false)
+    {
+        if (items.Count == 0 && backLabel is null)
             throw new InvalidOperationException($"{label}. Список пуст.");
 
         Console.WriteLine($"\n{label}");
-        WriteOptions(items, describe);
+        if (items.Count == 0)
+            Console.WriteLine("Подходящих вариантов нет.");
 
-        var selected = ReadNumber($"Номер варианта (1–{items.Count})");
-        if (selected < 1 || selected > items.Count)
-            throw new FormatException("Выберите номер из списка.");
+        var minimum = backLabel is null ? 1 : 0;
+        var prompt = items.Count == 0 ? "Вернуться к предыдущему шагу (0)" : $"Номер варианта ({minimum}–{items.Count})";
+        while (true)
+        {
+            var input = ConsoleChoices.Read(items, describe, prompt, backLabel, selectBack);
+            if (int.TryParse(input, out var selected) && selected >= minimum && selected <= items.Count)
+                return selected - 1;
 
-        return items[selected - 1];
-    }
-
-    private static void WriteOptions<T>(IReadOnlyList<T> items, Func<T, string> describe)
-    {
-        for (var index = 0; index < items.Count; index++)
-            Console.WriteLine($"  {index + 1}. {describe(items[index])}");
+            if (backLabel is null)
+                throw new FormatException("Выберите номер из списка.");
+            Console.WriteLine("Выберите номер из списка.");
+        }
     }
 
     private static string ReadInput(string label, bool optional = false, string? savedValue = null)
@@ -499,7 +616,7 @@ internal sealed class ClinicConsole
         if (canClear)
             prompt += " (дефис очищает поле)";
 
-        var input = ReadLine(prompt).Trim();
+        var input = ConsoleChoices.ReadLine(prompt).Trim();
         if (canClear && input == "-")
             return "";
 
@@ -508,16 +625,6 @@ internal sealed class ClinicConsole
             throw new FormatException("Введите значение.");
 
         return value;
-    }
-
-    private static string ReadLine(string prompt)
-    {
-        if (IsTerminal)
-            Console.Write($"{prompt} > ");
-        else
-            Console.WriteLine(prompt);
-
-        return Console.ReadLine() ?? throw new EndOfStreamException();
     }
 
     private static int ReadNumber(string label) => int.TryParse(ReadInput(label), out var number)
@@ -541,6 +648,16 @@ internal sealed class ClinicConsole
         "н" or "нет" => false,
         _ => throw new FormatException("Введите д или н.")
     };
+
+    private enum BookingStep
+    {
+        Patient,
+        Specialty,
+        SearchMode,
+        Doctor,
+        Date,
+        Slot
+    }
 
     private sealed record MenuItem(string Title, Action Open, bool OpensMenu = false);
 }
