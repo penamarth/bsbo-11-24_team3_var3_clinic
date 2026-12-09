@@ -8,11 +8,14 @@ internal sealed class ClinicConsole
     private const string FirstPolicy = "0000000000000001";
     private const string SecondPolicy = "0000000000000002";
     private const string ThirdPolicy = "0000000000000003";
+    private const string ScreenDivider = "────────────────────────────────────────────────────────";
+    private const int SuggestedScheduleDays = 7;
     private readonly DemoNotificationApi notifications = new();
     private readonly AppointmentJournal journal = new();
     private readonly Clinic clinic;
     private readonly PatientNotifier notifier;
     private DateTime currentTime = DateTime.Today.AddHours(8);
+    private static bool IsTerminal => !Console.IsInputRedirected && !Console.IsOutputRedirected;
 
     public ClinicConsole()
     {
@@ -63,15 +66,17 @@ internal sealed class ClinicConsole
     {
         try
         {
-            Console.WriteLine("Загружены учебные карточки, расписание и записи на прием. На табло уже есть вызов.");
             Menu("ИС «ПолиКлик»", "Выход",
-                ("Медрегистратор", RegistrarMenu),
-                ("Пациент", PatientMenu),
-                ("Заведующий отделением", ScheduleMenu),
-                ("Врач", DoctorMenu),
-                ("Табло очереди", ShowQueue),
-                ("Уведомления", ShowDeliveries),
-                ("Сдвинуть учебное время", AdvanceTime));
+                [
+                    new("Медрегистратор", RegistrarMenu, OpensMenu: true),
+                    new("Пациент", PatientMenu, OpensMenu: true),
+                    new("Заведующий отделением", ScheduleMenu, OpensMenu: true),
+                    new("Врач", DoctorMenu, OpensMenu: true),
+                    new("Табло очереди", ShowQueue),
+                    new("Уведомления", ShowDeliveries),
+                    new("Сдвинуть учебное время", AdvanceTime)
+                ],
+                introduction: "Загружены учебные карточки, расписание и записи на прием. На табло уже есть вызов.");
         }
         catch (EndOfStreamException)
         {
@@ -80,57 +85,111 @@ internal sealed class ClinicConsole
     }
 
     private void RegistrarMenu() => Menu("Медрегистратор", "Назад",
-        ("Прикрепить пациента", AttachPatient),
-        ("Снять пациента с учета", DetachPatient),
-        ("Карточки пациентов", ShowPatients));
+        [
+            new("Прикрепить пациента", AttachPatient),
+            new("Снять пациента с учета", DetachPatient),
+            new("Карточки пациентов", ShowPatients)
+        ]);
 
     private void PatientMenu() => Menu("Пациент", "Назад",
-        ("Записаться на прием", BookAppointment),
-        ("Посмотреть свои записи", ShowAppointments),
-        ("Отменить запись", CancelAppointment));
+        [
+            new("Записаться на прием", BookAppointment),
+            new("Посмотреть свои записи", ShowAppointments),
+            new("Отменить запись", CancelAppointment)
+        ]);
 
     private void ScheduleMenu() => Menu("Заведующий отделением", "Назад",
-        ("Создать расписание", CreateSchedule),
-        ("Скопировать расписание", CopySchedule),
-        ("Убрать слот", RemoveScheduleSlot),
-        ("Посмотреть расписание", ShowSchedule),
-        ("Журнал изменений", ShowJournal));
+        [
+            new("Создать расписание", CreateSchedule),
+            new("Скопировать расписание", CopySchedule),
+            new("Убрать слот", RemoveScheduleSlot),
+            new("Посмотреть расписание", ShowSchedule),
+            new("Журнал изменений", ShowJournal)
+        ]);
 
     private void DoctorMenu() => Menu("Врач", "Назад",
-        ("Провести прием", ConductAppointment),
-        ("Подтвердить неявку", MarkNoShow),
-        ("Посмотреть табло", ShowQueue));
+        [
+            new("Провести прием", ConductAppointment),
+            new("Подтвердить неявку", MarkNoShow),
+            new("Посмотреть табло", ShowQueue)
+        ]);
 
-    private void Menu(string title, string exitLabel, params (string Title, Action Open)[] options)
+    private void Menu(string title, string exitLabel, IReadOnlyList<MenuItem> options, string? introduction = null)
     {
         while (true)
         {
             clinic.UpdateQueue();
             notifier.RetryPending();
-            Console.WriteLine($"\n{title} | {currentTime:dd.MM.yyyy HH:mm}");
-            for (var index = 0; index < options.Length; index++)
-                Console.WriteLine($"{index + 1}. {options[index].Title}");
-            Console.WriteLine($"0. {exitLabel}");
-
-            var input = Console.ReadLine() ?? throw new EndOfStreamException();
-            if (!int.TryParse(input, out var selected) || selected < 0 || selected > options.Length)
+            DrawScreen(title);
+            if (introduction is not null)
             {
-                Console.WriteLine("Выберите номер пункта меню.");
+                Console.WriteLine(introduction);
+                Console.WriteLine();
+                introduction = null;
+            }
+            WriteOptions(options, option => option.Title);
+            Console.WriteLine($"  0. {exitLabel}");
+            Console.WriteLine();
+
+            var input = ReadLine($"Пункт меню (0–{options.Count})");
+            if (!int.TryParse(input, out var selected) || selected < 0 || selected > options.Count)
+            {
+                Console.WriteLine("\nВыберите номер пункта меню.");
+                WaitForMenu();
                 continue;
             }
             if (selected == 0)
                 return;
 
+            var option = options[selected - 1];
             try
             {
-                options[selected - 1].Open();
+                if (option.OpensMenu)
+                {
+                    option.Open();
+                    continue;
+                }
+
+                DrawScreen(option.Title);
+                option.Open();
             }
             catch (Exception error) when (error is ArgumentException or FormatException or InvalidOperationException
                 or KeyNotFoundException or TimeoutException or InvalidDataException)
             {
-                Console.WriteLine(error.Message);
+                Console.WriteLine($"\n{error.Message}");
+            }
+            WaitForMenu();
+        }
+    }
+
+    private void DrawScreen(string title)
+    {
+        if (IsTerminal)
+        {
+            try
+            {
+                Console.Clear();
+            }
+            catch (IOException)
+            {
+                // Разделители сохраняют читаемость в терминалах, где очистка недоступна.
             }
         }
+
+        Console.WriteLine();
+        Console.WriteLine(ScreenDivider);
+        Console.WriteLine($"{title} | {currentTime:dd.MM.yyyy HH:mm}");
+        Console.WriteLine(ScreenDivider);
+        Console.WriteLine();
+    }
+
+    private static void WaitForMenu()
+    {
+        if (!IsTerminal)
+            return;
+
+        Console.WriteLine();
+        ReadLine("Нажмите Enter, чтобы вернуться в меню");
     }
 
     private void AttachPatient()
@@ -166,11 +225,14 @@ internal sealed class ClinicConsole
     {
         var patient = ChoosePatient();
         var specialty = Choose("Специальность", clinic.GetSpecialties(), item => item);
-        var doctor = Choose("Врач", clinic.GetDoctors(specialty), DescribeDoctor);
-        var date = Choose("День приема", clinic.GetFreeDates(specialty, doctor.Id), day => day.ToString("dd.MM.yyyy"));
-        var slot = Choose("Свободный слот", clinic.FindFreeSlots(specialty, date, doctor.Id), DescribeSlot);
+        var searchByDoctor = Choose<bool>("Способ поиска", [false, true],
+            byDoctor => byDoctor ? "По ФИО врача" : "По дате");
+        int? doctorId = searchByDoctor ? Choose("Врач", clinic.GetDoctors(specialty), DescribeDoctor).Id : null;
+        var date = Choose("День приема", clinic.GetFreeDates(specialty, doctorId), DescribeDate);
+        var slot = Choose("Свободное время", clinic.FindFreeSlots(specialty, date, doctorId), DescribeSlot);
         var appointment = clinic.BookAppointment(patient.Id, slot.Id);
-        Console.WriteLine($"Оформлена запись {appointment.Number}. {DescribeSlot(appointment.Slot)}.");
+        Console.WriteLine($"\nОформлена запись {appointment.Number}.");
+        Console.WriteLine($"{appointment.Slot.Start:dd.MM.yyyy HH:mm}, {appointment.Doctor.FullName}, кабинет {appointment.CabinetNumber}.");
     }
 
     private void ShowAppointments()
@@ -199,7 +261,7 @@ internal sealed class ClinicConsole
     {
         var doctor = ChooseDoctor();
         var cabinet = ReadInput("Номер кабинета");
-        var date = ReadDate("Рабочий день");
+        var date = ChooseScheduleTargetDate("Рабочий день");
         var start = date.ToDateTime(ReadTime("Начало приема"));
         var end = date.ToDateTime(ReadTime("Окончание приема"));
         var slots = clinic.CreateSchedule(doctor.Id, cabinet, start, end);
@@ -209,8 +271,8 @@ internal sealed class ClinicConsole
     private void CopySchedule()
     {
         var doctor = ChooseDoctor();
-        var sourceDate = ReadDate("Исходный день");
-        var targetDate = ReadDate("День для копии");
+        var sourceDate = ChooseScheduleDate("Исходный день", GetDoctorSlots(doctor));
+        var targetDate = ChooseScheduleTargetDate("День для копии", sourceDate);
         var slots = clinic.CopySchedule(doctor.Id, sourceDate, targetDate);
         Console.WriteLine($"Скопировано слотов {slots.Count}.");
         foreach (var slot in slots)
@@ -239,10 +301,11 @@ internal sealed class ClinicConsole
     private void ShowSchedule()
     {
         var doctor = ChooseDoctor();
-        var date = ReadDate("Рабочий день");
-        var slots = clinic.Schedule.Slots
-            .Where(slot => slot.Doctor.Id == doctor.Id && DateOnly.FromDateTime(slot.Start) == date)
+        var schedule = GetDoctorSlots(doctor);
+        var date = ChooseScheduleDate("Рабочий день", schedule);
+        var slots = schedule.Where(slot => DateOnly.FromDateTime(slot.Start) == date)
             .OrderBy(slot => slot.Start).ToList();
+        Console.WriteLine();
         if (slots.Count == 0)
             Console.WriteLine("На этот день слотов нет.");
         foreach (var slot in slots)
@@ -268,20 +331,35 @@ internal sealed class ClinicConsole
         var doctor = ChooseDoctor();
         var selected = Choose("Запись на сегодня", GetDoctorAppointments(doctor)
             .Where(item => item.Slot.Start.Date == currentTime.Date && item.IsActive).ToList(), DescribeAppointment);
-        var complaints = ReadInput("Жалобы");
-        var anamnesis = ReadInput("Анамнез (можно оставить пустым)", optional: true);
-        var examination = ReadInput("Осмотр");
-        var diagnosis = ReadInput("Код МКБ-10");
-        var prescription = ReadInput("Назначение (можно оставить пустым)", optional: true);
         var appointment = selected.Status == AppointmentStatus.IN_PROGRESS
             ? clinic.OpenAppointment(doctor.Id, selected.Id)
-            : clinic.StartAppointment(doctor.Id, selected.Id);
+            : null;
+
+        Console.WriteLine();
+        Console.WriteLine($"Прием {selected.Number} | {selected.Patient.FullName}");
+        if (appointment is not null)
+            Console.WriteLine("Сохраненные значения указаны в квадратных скобках. Enter оставляет значение поля.");
+
+        var complaints = ReadInput("Жалобы", savedValue: appointment?.Complaints);
+        var anamnesis = ReadInput("Анамнез (необязательно)", optional: true, savedValue: appointment?.Anamnesis);
+        var examination = ReadInput("Осмотр", savedValue: appointment?.Examination);
+        var diagnosis = ReadInput("Код МКБ-10", savedValue: appointment?.DiagnosisCode);
+
+        if (appointment is { Prescriptions.Count: > 0 })
+        {
+            Console.WriteLine("\nСохраненные назначения");
+            foreach (var savedPrescription in appointment.Prescriptions)
+                Console.WriteLine($"  - {savedPrescription}");
+        }
+        var prescription = ReadInput("Новое назначение (необязательно)", optional: true);
+
+        appointment ??= clinic.StartAppointment(doctor.Id, selected.Id);
         appointment.SetExamination(complaints, anamnesis, examination);
         appointment.SetDiagnosis(diagnosis);
         if (prescription.Length > 0)
             appointment.AddPrescription(prescription);
         appointment.Complete();
-        Console.WriteLine($"Прием по записи {appointment.Number} завершен.");
+        Console.WriteLine($"\nПрием по записи {appointment.Number} завершен.");
     }
 
     private void MarkNoShow()
@@ -321,6 +399,7 @@ internal sealed class ClinicConsole
             throw new FormatException("Введите число минут больше нуля.");
 
         currentTime = currentTime.AddMinutes(minutes);
+        Console.WriteLine($"\nУчебное время {currentTime:dd.MM.yyyy HH:mm}.");
     }
 
     private IReadOnlyList<Appointment> GetDoctorAppointments(Doctor doctor) => clinic.Patients
@@ -328,11 +407,62 @@ internal sealed class ClinicConsole
         .Where(appointment => appointment.Doctor.Id == doctor.Id)
         .OrderBy(appointment => appointment.Slot.Start).ToList();
 
+    private IReadOnlyList<TimeSlot> GetDoctorSlots(Doctor doctor) => clinic.Schedule.Slots
+        .Where(slot => slot.Doctor.Id == doctor.Id).ToList();
+
+    private DateOnly ChooseScheduleDate(string label, IReadOnlyList<TimeSlot> schedule)
+    {
+        if (schedule.Count == 0)
+            throw new InvalidOperationException("У врача пока нет расписания.");
+
+        var dates = schedule.Select(slot => DateOnly.FromDateTime(slot.Start))
+            .Distinct().OrderBy(date => date).ToList();
+        return ChooseDate(label, dates);
+    }
+
+    private DateOnly ChooseScheduleTargetDate(string label, DateOnly? sourceDate = null)
+    {
+        var today = DateOnly.FromDateTime(currentTime);
+        var remainingDays = DateOnly.MaxValue.DayNumber - today.DayNumber + 1;
+        var dates = Enumerable.Range(today.DayNumber, Math.Min(SuggestedScheduleDays, remainingDays))
+            .Select(DateOnly.FromDayNumber)
+            .Where(date => date != sourceDate).ToList();
+        return ChooseDate(label, dates);
+    }
+
+    private DateOnly ChooseDate(string label, IReadOnlyList<DateOnly> dates)
+    {
+        if (dates.Count == 0)
+            return ReadDate(label);
+
+        Console.WriteLine($"\n{label}");
+        WriteOptions(dates, DescribeDate);
+        var input = ReadInput("Номер из списка или дата (дд.мм.гггг)");
+        if (int.TryParse(input, out var selected) && selected >= 1 && selected <= dates.Count)
+            return dates[selected - 1];
+        if (TryParseDate(input, out var date))
+            return date;
+
+        throw new FormatException("Выберите номер из списка или введите дату в формате дд.мм.гггг.");
+    }
+
     private Patient ChoosePatient() => Choose("Пациент", clinic.Patients, patient => $"{patient.FullName} (ID {patient.Id})");
 
     private Doctor ChooseDoctor() => Choose("Врач", clinic.Doctors, DescribeDoctor);
 
     private static string DescribeDoctor(Doctor doctor) => $"{doctor.FullName}, {doctor.Specialty}";
+
+    private string DescribeDate(DateOnly date)
+    {
+        var text = date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+        var today = DateOnly.FromDateTime(currentTime);
+        return (date.DayNumber - today.DayNumber) switch
+        {
+            0 => $"{text} (сегодня)",
+            1 => $"{text} (завтра)",
+            _ => text
+        };
+    }
 
     private static string DescribeSlot(TimeSlot slot) =>
         $"Слот {slot.Id}, {slot.Start:dd.MM.yyyy HH:mm}–{slot.End:HH:mm}, кабинет {slot.CabinetNumber}, " +
@@ -346,34 +476,59 @@ internal sealed class ClinicConsole
         if (items.Count == 0)
             throw new InvalidOperationException($"{label}. Список пуст.");
 
-        Console.WriteLine(label);
-        for (var index = 0; index < items.Count; index++)
-            Console.WriteLine($"{index + 1}. {describe(items[index])}");
+        Console.WriteLine($"\n{label}");
+        WriteOptions(items, describe);
 
-        var selected = ReadNumber("Номер варианта");
+        var selected = ReadNumber($"Номер варианта (1–{items.Count})");
         if (selected < 1 || selected > items.Count)
             throw new FormatException("Выберите номер из списка.");
 
         return items[selected - 1];
     }
 
-    private static string ReadInput(string label, bool optional = false)
+    private static void WriteOptions<T>(IReadOnlyList<T> items, Func<T, string> describe)
     {
-        Console.Write($"{label} ");
-        var input = Console.ReadLine() ?? throw new EndOfStreamException();
-        if (!optional && string.IsNullOrWhiteSpace(input))
+        for (var index = 0; index < items.Count; index++)
+            Console.WriteLine($"  {index + 1}. {describe(items[index])}");
+    }
+
+    private static string ReadInput(string label, bool optional = false, string? savedValue = null)
+    {
+        var prompt = string.IsNullOrEmpty(savedValue) ? label : $"{label} [{savedValue}]";
+        var canClear = optional && !string.IsNullOrEmpty(savedValue);
+        if (canClear)
+            prompt += " (дефис очищает поле)";
+
+        var input = ReadLine(prompt).Trim();
+        if (canClear && input == "-")
+            return "";
+
+        var value = input.Length == 0 ? savedValue ?? "" : input;
+        if (!optional && value.Length == 0)
             throw new FormatException("Введите значение.");
 
-        return input.Trim();
+        return value;
+    }
+
+    private static string ReadLine(string prompt)
+    {
+        if (IsTerminal)
+            Console.Write($"{prompt} > ");
+        else
+            Console.WriteLine(prompt);
+
+        return Console.ReadLine() ?? throw new EndOfStreamException();
     }
 
     private static int ReadNumber(string label) => int.TryParse(ReadInput(label), out var number)
         ? number : throw new FormatException("Введите целое число.");
 
     private static DateOnly ReadDate(string label) =>
-        DateOnly.TryParseExact(ReadInput($"{label} (дд.мм.гггг)"), "dd.MM.yyyy", CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var date)
+        TryParseDate(ReadInput($"{label} (дд.мм.гггг)"), out var date)
             ? date : throw new FormatException("Введите дату в формате дд.мм.гггг.");
+
+    private static bool TryParseDate(string input, out DateOnly date) =>
+        DateOnly.TryParseExact(input, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
     private static TimeOnly ReadTime(string label) =>
         TimeOnly.TryParseExact(ReadInput($"{label} (чч:мм)"), "HH:mm", CultureInfo.InvariantCulture,
@@ -386,4 +541,6 @@ internal sealed class ClinicConsole
         "н" or "нет" => false,
         _ => throw new FormatException("Введите д или н.")
     };
+
+    private sealed record MenuItem(string Title, Action Open, bool OpensMenu = false);
 }
