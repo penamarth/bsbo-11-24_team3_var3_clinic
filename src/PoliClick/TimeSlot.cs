@@ -22,6 +22,12 @@ public sealed class TimeSlot
         DebugLog.Write(nameof(TimeSlot), $"Создан слот {Id} на {Start:HH:mm}.");
     }
 
+    internal TimeSlot CloneForDate(int newId, DateOnly targetDate)
+    {
+        var days = targetDate.DayNumber - DateOnly.FromDateTime(Start).DayNumber;
+        return new TimeSlot(newId, Doctor, CabinetNumber, Start.AddDays(days), End.AddDays(days));
+    }
+
     // бронирование и освобождение вызываются Clinic внутри одной блокировки
     internal void Reserve(Appointment appointment)
     {

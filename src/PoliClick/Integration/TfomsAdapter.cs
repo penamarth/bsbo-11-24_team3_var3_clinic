@@ -1,6 +1,6 @@
 namespace PoliClick.Integration;
 
-internal sealed class TfomsAdapter : IAttachmentRegistry
+internal sealed class TfomsAdapter
 {
     private const string UnavailableMessage = "ТФОМС недоступен. Повторите проверку полиса позже.";
     private const string UnknownResponseMessage = "ТФОМС вернул неизвестный ответ.";

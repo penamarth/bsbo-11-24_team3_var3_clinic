@@ -7,41 +7,58 @@ namespace PoliClick;
 public sealed class Clinic
 {
     private const string ClinicCode = "POLICLICK";
-    private readonly PatientStorage patientStorage = new();
-    private readonly DoctorStorage doctorStorage = new();
+    private readonly UserStorage userStorage = new();
     private readonly List<Appointment> appointments = [];
     private readonly List<QueueBoard> queueBoards = [];
     private readonly Func<DateTime> now;
-    private readonly IPolicyChecker? policyChecker;
-    private readonly IAttachmentRegistry? attachmentRegistry;
+    private readonly TfomsAdapter? tfoms;
     private readonly object bookingLock = new();
 
     public SlotStorage Schedule { get; } = new();
-    public IReadOnlyList<Patient> Patients => patientStorage.Patients;
-    public IReadOnlyList<Doctor> Doctors => doctorStorage.Doctors;
+    public IReadOnlyList<Patient> Patients
+    {
+        get
+        {
+            lock (bookingLock)
+                return userStorage.Patients;
+        }
+    }
+
+    public IReadOnlyList<Doctor> Doctors
+    {
+        get
+        {
+            lock (bookingLock)
+                return userStorage.Doctors;
+        }
+    }
+
     public IReadOnlyList<QueueBoard> QueueBoards => queueBoards.AsReadOnly();
 
     public event EventHandler<AppointmentChangedEventArgs>? AppointmentChanged;
     public event EventHandler<PatientDetachedEventArgs>? PatientDetached;
 
     // подмена времени нужна для демонстрации и проверок без реального ожидания
-    public Clinic(Func<DateTime>? now = null, IPolicyChecker? policyChecker = null)
+    public Clinic(Func<DateTime>? now = null) : this(now, tfoms: null)
+    {
+    }
+
+    internal Clinic(Func<DateTime>? now, TfomsAdapter? tfoms)
     {
         this.now = now ?? (() => DateTime.Now);
-        this.policyChecker = policyChecker;
-        attachmentRegistry = policyChecker as IAttachmentRegistry;
-        if (attachmentRegistry is not null)
-            attachmentRegistry.ExternalAttachmentRegistered += HandleExternalAttachment;
+        this.tfoms = tfoms;
+        if (tfoms is not null)
+            tfoms.ExternalAttachmentRegistered += HandleExternalAttachment;
     }
 
     public bool CheckPolicy(string policyNumber)
     {
         Patient.ValidatePolicyNumber(policyNumber);
-        if (policyChecker is null)
+        if (tfoms is null)
             throw new InvalidOperationException("Проверка полиса ОМС не настроена.");
 
-        DebugLog.Write(nameof(Clinic), "CheckPolicy передает запрос в IPolicyChecker.");
-        return policyChecker.IsPolicyValid(policyNumber);
+        DebugLog.Write(nameof(Clinic), "CheckPolicy передает запрос в TfomsAdapter.");
+        return tfoms.IsPolicyValid(policyNumber);
     }
 
     public Patient AddPatient(string fullName, DateOnly birthDate, string policyNumber, bool isAttached = true)
@@ -49,7 +66,7 @@ public sealed class Clinic
         lock (bookingLock)
         {
             ValidateBirthDate(birthDate, DateOnly.FromDateTime(now()));
-            return patientStorage.AddPatient(fullName, birthDate, policyNumber, isAttached);
+            return userStorage.AddPatient(fullName, birthDate, policyNumber, isAttached);
         }
     }
 
@@ -61,13 +78,13 @@ public sealed class Clinic
             var today = DateOnly.FromDateTime(now());
             ValidateBirthDate(birthDate, today);
             var patient = FindIdentifiedPatient(policyNumber, birthDate);
-            var registry = GetAttachmentRegistry();
+            var adapter = GetTfomsAdapter();
             if (!CheckPolicy(policyNumber))
                 throw new InvalidOperationException("Для прикрепления нужен действующий полис ОМС.");
 
-            registry.RegisterAttachment(policyNumber, ClinicCode, today, residenceChanged);
+            adapter.RegisterAttachment(policyNumber, ClinicCode, today, residenceChanged);
             if (patient is null)
-                return patientStorage.AddPatient(fullName, birthDate, policyNumber, isAttached: true);
+                return userStorage.AddPatient(fullName, birthDate, policyNumber, isAttached: true);
 
             patient.SetAttached(true);
             return patient;
@@ -85,7 +102,7 @@ public sealed class Clinic
                 return false;
 
             var currentTime = now();
-            GetAttachmentRegistry().RegisterDetachment(policyNumber, ClinicCode);
+            GetTfomsAdapter().RegisterDetachment(policyNumber, ClinicCode);
             change = DetachLocally(patient, currentTime);
         }
 
@@ -93,12 +110,23 @@ public sealed class Clinic
         return true;
     }
 
-    public Doctor AddDoctor(string fullName, string specialty, int slotMinutes) =>
-        doctorStorage.AddDoctor(fullName, specialty, slotMinutes);
+    public Doctor AddDoctor(string fullName, string specialty, int slotMinutes)
+    {
+        lock (bookingLock)
+            return userStorage.AddDoctor(fullName, specialty, slotMinutes);
+    }
 
-    public IReadOnlyList<string> GetSpecialties() => doctorStorage.GetSpecialties();
+    public IReadOnlyList<string> GetSpecialties()
+    {
+        lock (bookingLock)
+            return userStorage.GetSpecialties();
+    }
 
-    public IReadOnlyList<Doctor> GetDoctors(string specialty) => doctorStorage.GetDoctors(specialty);
+    public IReadOnlyList<Doctor> GetDoctors(string specialty)
+    {
+        lock (bookingLock)
+            return userStorage.GetDoctors(specialty);
+    }
 
     public IReadOnlyList<DateOnly> GetFreeDates(string specialty, int? doctorId = null)
     {
@@ -114,12 +142,21 @@ public sealed class Clinic
     {
         lock (bookingLock)
         {
-            var doctor = doctorStorage.GetDoctor(doctorId);
+            var doctor = userStorage.GetDoctor(doctorId);
             if (start <= now())
                 throw new ArgumentException("Расписание создается на будущее время.", nameof(start));
 
             DebugLog.Write(nameof(Clinic), $"Создание расписания для врача {doctorId}.");
             return Schedule.CreateSlots(doctor, cabinetNumber, start, end);
+        }
+    }
+
+    public IReadOnlyList<TimeSlot> CopySchedule(int doctorId, DateOnly sourceDate, DateOnly targetDate)
+    {
+        lock (bookingLock)
+        {
+            var doctor = userStorage.GetDoctor(doctorId);
+            return Schedule.CopySlots(doctor, sourceDate, targetDate, now());
         }
     }
 
@@ -183,7 +220,7 @@ public sealed class Clinic
         // одна блокировка защищает и слот, и ограничение на запись к специальности
         lock (bookingLock)
         {
-            var patient = patientStorage.GetPatient(patientId);
+            var patient = userStorage.GetPatient(patientId);
             var slot = Schedule.GetSlot(slotId);
             var currentTime = now();
             if (!patient.IsAttached)
@@ -247,7 +284,7 @@ public sealed class Clinic
     {
         lock (bookingLock)
         {
-            var appointment = patientStorage.GetPatient(patientId).Appointments.FirstOrDefault(a => a.Id == appointmentId)
+            var appointment = userStorage.GetPatient(patientId).Appointments.FirstOrDefault(a => a.Id == appointmentId)
                 ?? throw new KeyNotFoundException("У пациента нет такой записи.");
             if (appointment.Slot.Start - now() < TimeSpan.FromHours(1))
                 throw new InvalidOperationException("Менее чем за час до приема отмена доступна только через регистратуру.");
@@ -330,11 +367,11 @@ public sealed class Clinic
         PatientDetachedEventArgs change;
         lock (bookingLock)
         {
-            var patient = patientStorage.FindPatientByPolicy(policyNumber);
+            var patient = userStorage.FindPatientByPolicy(policyNumber);
             if (patient is null || !patient.IsAttached)
                 return;
 
-            var attachedClinic = GetAttachmentRegistry().GetAttachedClinic(policyNumber);
+            var attachedClinic = GetTfomsAdapter().GetAttachedClinic(policyNumber);
             if (attachedClinic is null || attachedClinic == ClinicCode)
                 return;
 
@@ -359,13 +396,13 @@ public sealed class Clinic
         return new PatientDetachedEventArgs(patient.Id, cancelledAppointmentNumbers);
     }
 
-    private IAttachmentRegistry GetAttachmentRegistry() => attachmentRegistry
+    private TfomsAdapter GetTfomsAdapter() => tfoms
         ?? throw new InvalidOperationException("Обмен сведениями о прикреплении с ТФОМС не настроен.");
 
     private Patient? FindIdentifiedPatient(string policyNumber, DateOnly birthDate)
     {
         Patient.ValidatePolicyNumber(policyNumber);
-        var patient = patientStorage.FindPatientByPolicy(policyNumber);
+        var patient = userStorage.FindPatientByPolicy(policyNumber);
         if (patient is not null && patient.BirthDate != birthDate)
             throw new InvalidOperationException("Дата рождения не совпадает с данными пациента.");
 

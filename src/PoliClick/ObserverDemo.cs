@@ -1,3 +1,5 @@
+using PoliClick.Integration;
+
 namespace PoliClick;
 
 internal static class ObserverDemo
@@ -20,22 +22,29 @@ internal static class ObserverDemo
         var moved = clinic.BookAppointment(firstPatient.Id, slots[0].Id);
         var cancelled = clinic.BookAppointment(secondPatient.Id, slots[1].Id);
 
-        var notifier = new ConsoleAppointmentNotifier();
+        var api = new DemoNotificationApi();
+        var notifier = new PatientNotifier(new NotificationAdapter(api));
+        var journal = new AppointmentJournal();
         clinic.AppointmentChanged += notifier.OnAppointmentChanged;
-        clinic.AppointmentChanged += WriteToJournal;
+        clinic.AppointmentChanged += journal.OnAppointmentChanged;
 
         Console.WriteLine($"Убираем слот записи {moved.Number} и выбираем свободный слот другого врача.");
         clinic.RemoveScheduleSlot(slots[0].Id, replacement.Id);
+        var delivery = api.GetDeliveredMessages()[0];
+        Console.WriteLine($"[Уведомление] {delivery.RecipientKey}. {delivery.Body}");
+        Console.WriteLine($"[Журнал] Сохранено изменение записи {journal.GetChanges()[0].AppointmentNumber}.");
         Console.WriteLine($"В расписании запись {moved.Number} на {moved.Slot.Start:HH:mm}, кабинет {moved.CabinetNumber}.\n");
 
-        clinic.AppointmentChanged -= WriteToJournal;
-        Console.WriteLine($"Журнал отписался. Убираем слот записи {cancelled.Number} без переноса.");
+        clinic.AppointmentChanged -= journal.OnAppointmentChanged;
+        api.IsAvailable = false;
+        Console.WriteLine($"Журнал отписался. Сервис уведомлений недоступен. Убираем слот записи {cancelled.Number}.");
         clinic.RemoveScheduleSlot(slots[1].Id);
         Console.WriteLine($"Запись {cancelled.Number} получила статус {cancelled.Status}.");
-    }
+        Console.WriteLine($"Ожидает отправки {notifier.PendingCount}. В журнале изменений {journal.GetChanges().Count}.");
 
-    private static void WriteToJournal(object? sender, AppointmentChangedEventArgs change)
-    {
-        Console.WriteLine($"[Журнал] Получено изменение записи {change.AppointmentNumber}.");
+        api.IsAvailable = true;
+        notifier.RetryPending();
+        delivery = api.GetDeliveredMessages()[^1];
+        Console.WriteLine($"[Повторная отправка] {delivery.RecipientKey}. {delivery.Body}");
     }
 }

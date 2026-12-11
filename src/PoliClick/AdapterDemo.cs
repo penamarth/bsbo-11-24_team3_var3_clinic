@@ -20,12 +20,12 @@ internal static class AdapterDemo
         DebugLog.Write(nameof(AdapterDemo), "Обе версии проверяем через Clinic.CheckPolicy.");
 
         var api = new DemoTfomsApi([ActivePolicy]);
-        var clinic = new Clinic(policyChecker: new TfomsAdapter(api, useNewApi));
+        var clinic = new Clinic(now: null, tfoms: new TfomsAdapter(api, useNewApi));
         ShowResult(clinic, ActivePolicy, "Действующий полис");
         ShowResult(clinic, InactivePolicy, "Недействующий полис");
 
         var unavailableApi = new DemoTfomsApi([ActivePolicy], isAvailable: false);
-        var clinicWithoutConnection = new Clinic(policyChecker: new TfomsAdapter(unavailableApi, useNewApi));
+        var clinicWithoutConnection = new Clinic(now: null, tfoms: new TfomsAdapter(unavailableApi, useNewApi));
         ShowResult(clinicWithoutConnection, ActivePolicy, "Сбой связи с ТФОМС");
     }
 
