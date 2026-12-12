@@ -14,10 +14,12 @@ internal sealed class ClinicConsole
     private readonly AppointmentJournal journal = new();
     private readonly Clinic clinic;
     private readonly PatientNotifier notifier;
+    private readonly bool clearScreen;
     private DateTime currentTime = DateTime.Today.AddHours(8);
 
-    public ClinicConsole()
+    public ClinicConsole(bool clearScreen)
     {
+        this.clearScreen = clearScreen;
         var tfoms = new TfomsAdapter(new DemoTfomsApi([FirstPolicy, SecondPolicy, ThirdPolicy]), useNewApi: true);
         clinic = new Clinic(() => currentTime, tfoms);
         notifier = new PatientNotifier(new NotificationAdapter(notifications));
@@ -161,7 +163,7 @@ internal sealed class ClinicConsole
 
     private void DrawScreen(string title)
     {
-        if (ConsoleChoices.IsTerminal)
+        if (clearScreen && ConsoleChoices.IsTerminal)
         {
             try
             {

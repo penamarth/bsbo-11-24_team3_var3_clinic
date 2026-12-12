@@ -2,11 +2,15 @@ using System.Text;
 using PoliClick;
 
 Console.OutputEncoding = Encoding.UTF8;
+var interactiveWithDebug = args.Length == 2 && args.Contains("--interactive") && args.Contains("--debug");
+if (interactiveWithDebug)
+    DebugLog.Enable();
+
 DebugLog.Write(nameof(Program), "Запуск программы.");
 
-if (args.Length == 1 && args[0] == "--interactive")
+if (interactiveWithDebug || (args.Length == 1 && args[0] == "--interactive"))
 {
-    new ClinicConsole().Run();
+    new ClinicConsole(clearScreen: !interactiveWithDebug || Console.IsErrorRedirected).Run();
     return 0;
 }
 
@@ -43,6 +47,7 @@ if (args.Length == 1 && args[0] == "--queue-demo")
 if (args.Length > 0 && (args.Length != 1 || args[0] != "--demo"))
 {
     Console.WriteLine("Интерактивный режим: dotnet run --project src/PoliClick -- --interactive");
+    Console.WriteLine("Интерактивный режим с отладкой в Release — dotnet run --project src/PoliClick -c Release -- --interactive --debug");
     Console.WriteLine("Запуск демонстрации: dotnet run --project src/PoliClick -- --demo");
     Console.WriteLine("Автоматическая очередь: dotnet run --project src/PoliClick -- --queue-demo");
     Console.WriteLine("Адаптер ТФОМС: dotnet run --project src/PoliClick -- --adapter-demo");

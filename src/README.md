@@ -33,7 +33,11 @@ dotnet run --project src/PoliClick -- --prototype-demo
 
 Внешних NuGet-пакетов нет.
 
-В сборке `Debug` классы пишут в `stderr` строки с префиксом `[DEBUG]` и именем класса. Для вывода без отладочных строк используйте `dotnet run --project src/PoliClick -c Release -- --adapter-demo`.
+В сборке `Debug` отладочный вывод включен по умолчанию. В интерактивном режиме сборки `Release` его включает флаг `--debug`. Классы пишут в `stderr` строки с префиксом `[DEBUG]` и своим именем.
+
+```bash
+dotnet run --project src/PoliClick -c Release -- --interactive --debug
+```
 
 ## Адаптеры
 
